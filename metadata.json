@@ -1,0 +1,6 @@
+{
+  "name": "Media Madrasah",
+  "description": "Platform publikasi majalah dan karya digital santri: Membaca Dan Berkarya.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
