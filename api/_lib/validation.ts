@@ -10,10 +10,75 @@ const cleanOptionalText = (limit: number) =>
 
 export const loginBodySchema = z
   .object({
-    username: z.string().trim().min(1).max(128),
+    username: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .refine((value) => Buffer.byteLength(value, 'utf8') <= 1024)
+      .refine((value) => !/[\u0000-\u001f\u007f]/.test(value)),
     password: z.string().min(1).max(1024),
   })
   .strict();
+
+const adminAccountUsernameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .refine((value) => Buffer.byteLength(value, 'utf8') <= 1024)
+  .refine((value) => !/[\u0000-\u001f\u007f]/.test(value));
+
+export const createAdminAccountBodySchema = z
+  .object({
+    username: adminAccountUsernameSchema,
+    password: z.string().min(12).max(1024),
+  })
+  .strict();
+
+export const updateAdminAccountBodySchema = z
+  .object({
+    password: z.string().min(12).max(1024).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    (value) => value.password !== undefined || value.isActive !== undefined,
+    'At least one account change is required.',
+  );
+
+export const adminAccountsQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).max(100_000).default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(50),
+  })
+  .strict();
+
+export function parseAdminAccountsQuery(
+  query: Record<string, string | string[]>,
+): z.output<typeof adminAccountsQuerySchema> {
+  const allowed = new Set(['page', 'pageSize']);
+  if (Object.keys(query).some((key) => !allowed.has(key))) {
+    throw new ApiError(422, 'validation_error', 'Invalid query parameters.');
+  }
+  const normalized: Record<string, string | undefined> = {};
+  for (const key of allowed) {
+    const value = query[key];
+    if (Array.isArray(value)) {
+      if (value.length !== 1) {
+        throw new ApiError(422, 'validation_error', `Invalid ${key}.`);
+      }
+      normalized[key] = value[0];
+    } else {
+      normalized[key] = value;
+    }
+  }
+  const parsed = adminAccountsQuerySchema.safeParse(normalized);
+  if (!parsed.success) {
+    throw new ApiError(422, 'validation_error', 'Invalid query parameters.');
+  }
+  return parsed.data;
+}
 
 export const uploadIntentBodySchema = z
   .object({

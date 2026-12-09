@@ -27,33 +27,74 @@ security headers to the static site and adds HSTS for HTTPS deployments.
 
 | Method and path | Auth | Response data |
 |---|---|---|
-| `POST /api/admin/auth/login` | Same-origin request | `{ "admin": { "id": "root-admin", "username": "..." } }`; sets `mm_admin_session` |
+| `POST /api/admin/auth/login` | Same-origin request | `{ "admin": { "id": "...", "username": "...", "role": "super_admin" } }`; role is `super_admin` or `admin`; sets `mm_admin_session` |
 | `POST /api/admin/auth/logout` | Valid session + same-origin | `{ "success": true }`; expires the session cookie |
-| `GET /api/admin/auth/me` | Valid session | `{ "admin": { "id": "root-admin", "username": "..." }, "expiresAt": "..." }` |
+| `GET /api/admin/auth/me` | Valid session cookie | `{ "admin": { "id": "...", "username": "...", "role": "super_admin" }, "expiresAt": "..." }`; role is `super_admin` or `admin` |
 
-Login accepts `{ "username": string, "password": string }`. Credential failures
-always return `401 invalid_credentials` with the generic message
-`Invalid username or password`. A persistent database rate limiter allows at
-most five in-flight/failed attempts per root-admin account in 15 minutes; a
-successful login resets the account's failed-attempt window.
+Login accepts `{ "username": string, "password": string }`. The superadmin is
+the single root account configured by `ADMIN_USERNAME_HASH` and
+`ADMIN_PASSWORD_HASH`. Regular admin accounts are stored in
+`public.admin_accounts`; each username and password is verified by its own
+Argon2id hash. The admin username lookup uses a keyed HMAC, while its display
+value is AES-256-GCM encrypted so plaintext usernames are not stored in the
+database. Credential failures always return `401 invalid_credentials` with the
+generic message `Invalid username or password`.
 
-The `/admin` page verifies an existing session with `GET /api/admin/auth/me`
-and submits credentials to `POST /api/admin/auth/login`. Credentials and
-session tokens are never stored in browser storage; authenticated API requests
-include the HttpOnly session cookie.
+A persistent database rate limiter allows at most five failed/in-flight
+attempts per username in 15 minutes. A successful login resets that
+username's failed-attempt window.
+Superadmin sessions are signed root sessions. Regular admin sessions carry a
+database account ID and session version; every admin API request checks that
+the account is still active and the version is current.
+
+Public catalog, PDF access, and Supabase health endpoints require valid
+server-side Supabase configuration. They do not require admin credential
+hashes. Admin authentication and admin endpoints fail closed until the
+superadmin username hash, password hash, and session secret are configured.
+Regular admin login and account-management endpoints additionally require
+`ADMIN_ACCOUNTS_SECRET`.
+
+The `/admin` page verifies an existing session with
+`GET /api/admin/auth/me` and submits credentials to
+`POST /api/admin/auth/login`. Credentials and session tokens are never stored
+in browser storage; authenticated API requests include the HttpOnly session
+cookie. The frontend does not use Google/Firebase authentication.
 
 The cookie is HttpOnly, SameSite=Strict, Path=/, and lasts eight hours. It is
-Secure in production. Sessions are stateless and cannot be individually revoked
-before expiry; rotate `SESSION_SECRET` to invalidate all sessions.
+Secure in production. Superadmin sessions remain stateless until expiry;
+regular admin sessions are invalidated immediately when their account is
+disabled or their password is reset. Rotate `SESSION_SECRET` to invalidate all
+sessions.
+
+## Admin accounts
+
+| Method and path | Auth | Purpose |
+|---|---|---|
+| `GET /api/admin/accounts?page=1&pageSize=50` | Superadmin session | Paginated list of regular admin accounts |
+| `POST /api/admin/accounts` | Superadmin session + same-origin | Create an admin account |
+| `PATCH /api/admin/accounts/:id` | Superadmin session + same-origin | Activate/deactivate an account or reset its password |
+
+Create accepts `{ "username": string, "password": string }`. Passwords must
+contain at least 12 characters. The server hashes both credentials with
+Argon2id; neither credential is hashed in browser code or logged. The account
+username is encrypted at rest so the superadmin can identify it in the account
+list. No API can create another superadmin.
+
+Update accepts a strict body with `isActive?: boolean` and/or
+`password?: string`. Deactivation and password reset increment the account's
+session version, revoking all existing sessions for that admin. Accounts are
+deactivated rather than deleted, retaining the account record while preventing
+sign-in. Admin sessions may manage publications and uploads but receive `403`
+from every account-management endpoint.
 
 ## Admin publications
 
 | Method and path | Auth | Purpose |
 |---|---|---|
-| `GET /api/admin/publications` | Session | Paginated list and search |
-| `GET /api/admin/publications/:id` | Session | Read a publication |
-| `PATCH /api/admin/publications/:id` | Session + Origin | Update metadata and editorial stage |
-| `DELETE /api/admin/publications/:id` | Session + Origin | Remove the object directly through Storage, then delete metadata |
+| `GET /api/admin/publications` | Valid session cookie | Paginated list and search |
+| `GET /api/admin/publications/:id` | Valid session cookie | Read a publication |
+| `PATCH /api/admin/publications/:id` | Valid session + Origin | Update metadata and editorial stage |
+| `DELETE /api/admin/publications/:id` | Valid session + Origin | Remove the object directly through Storage, then delete metadata |
 
 List query parameters:
 
@@ -150,11 +191,12 @@ directs readers to the publication administrator.
 
 ## Status codes
 
-`400` malformed JSON, `401` unauthenticated/invalid credentials, `403` invalid
-Origin, `404` not found, `405` unsupported method, `409` conflict or expired
-intent, `413` configured PDF size exceeded, `415` unsupported request media type,
-`422` invalid fields/object, `429` rate limited, `503` unavailable server
-configuration or dependency, and `500` unexpected internal error.
+`400` malformed JSON, `401` unauthenticated/invalid credentials,
+`403` invalid Origin or insufficient role, `404` not found, `405` unsupported
+method, `409` conflict or expired intent, `413` configured PDF size exceeded,
+`415` unsupported request media type, `422` invalid fields/object, `429` rate
+limited, `503` unavailable server configuration or dependency, and `500`
+unexpected internal error.
 
 ## Environment
 
@@ -164,11 +206,15 @@ to the browser and grants no server-side privileges; direct uploads use only
 server-issued signed tokens.
 
 Server-only: `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (legacy
-`SUPABASE_SERVICE_ROLE_KEY` is accepted), `ADMIN_USERNAME`,
+`SUPABASE_SERVICE_ROLE_KEY` is accepted), `ADMIN_USERNAME_HASH`,
 `ADMIN_PASSWORD_HASH`, `SESSION_SECRET`, `APP_ORIGIN`,
 `SUPABASE_STORAGE_BUCKET`, `MAX_PDF_SIZE_MB`, and
-`SIGNED_PDF_URL_TTL_SECONDS`. Keep production secrets out of untrusted Preview
-builds; use a separate Supabase project and credentials for trusted previews.
+`SIGNED_PDF_URL_TTL_SECONDS`. `ADMIN_ACCOUNTS_SECRET` is also server-only and
+must be a 32-byte base64url secret to create, authenticate, or manage regular
+admin accounts. Preserve it: changing it requires re-encrypting account
+usernames and rebuilding their lookup hashes. Keep production secrets out of
+untrusted Preview builds; use a separate Supabase project and credentials for
+trusted previews.
 Never prefix server secrets with `VITE_`. Non-local deployments require HTTPS
 for both `APP_ORIGIN` and `SUPABASE_URL`; the session cookie is Secure there.
 Plain HTTP is accepted only for local development origins.

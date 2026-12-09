@@ -10,7 +10,7 @@ import { parseBody, uploadIntentBodySchema } from '../../_lib/validation';
 const handler: VercelApiHandler = apiHandler('POST', async (req, res) => {
   const env = readEnv();
   assertSameOrigin(req, env.appOrigin);
-  requireAdmin(req);
+  await requireAdmin(req);
   const input = parseBody(uploadIntentBodySchema, await readJsonBody(req));
   const intent = await createUploadIntent(getAdminClient(), input);
   logEvent('upload_intent_created', requestIdFromResponse(res));

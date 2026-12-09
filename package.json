@@ -12,7 +12,8 @@
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test:backend": "tsx --test tests/backend/*.test.ts",
-    "hash:admin-password": "node scripts/hash-admin-password.mjs"
+    "hash:admin-password": "node scripts/hash-admin-password.mjs",
+    "hash:admin-credentials": "node scripts/hash-admin-credentials.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -27,7 +28,9 @@
     "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "react-pdf": "^11.1.0",
     "react-router-dom": "^7.18.5",
+    "tus-js-client": "^4.3.1",
     "vite": "^8.3.0",
     "zod": "^4.6.7"
   },

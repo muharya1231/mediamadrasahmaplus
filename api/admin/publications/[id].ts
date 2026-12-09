@@ -20,7 +20,7 @@ const idSchema = z.string().uuid();
 const handler: VercelApiHandler = async (req, res) => {
   if (req.method === 'GET') {
     await apiHandler('GET', async (request, response) => {
-      requireAdmin(request);
+      await requireAdmin(request);
       const id = parseQueryValue(idSchema, request.query.id, 'publication id');
       const publication = await getAdminPublication(getAdminClient(), id);
       sendData(response, 200, publication);
@@ -32,7 +32,7 @@ const handler: VercelApiHandler = async (req, res) => {
     await apiHandler('PATCH', async (request, response) => {
       const env = readEnv();
       assertSameOrigin(request, env.appOrigin);
-      requireAdmin(request);
+      await requireAdmin(request);
       const id = parseQueryValue(idSchema, request.query.id, 'publication id');
       const input = parseBody(updatePublicationBodySchema, await readJsonBody(request));
       const client = getAdminClient();
@@ -97,7 +97,7 @@ const handler: VercelApiHandler = async (req, res) => {
     await apiHandler('DELETE', async (request, response) => {
       const env = readEnv();
       assertSameOrigin(request, env.appOrigin);
-      requireAdmin(request);
+      await requireAdmin(request);
       const id = parseQueryValue(idSchema, request.query.id, 'publication id');
       const client = getAdminClient();
       const publication = await getAdminPublication(client, id);

@@ -55,6 +55,32 @@ five in-flight/failed attempts per 15-minute window, resets that account's
 window on successful login, and prunes records older than one day. Browser
 roles receive no table access.
 
+## `admin_accounts`
+
+Stores regular admin accounts. The root superadmin remains the only account
+configured with server environment hashes and is not stored in this table.
+
+| Column | Type | Purpose |
+|---|---|---|
+| `id` | uuid | Account/session subject |
+| `username_hash` | text | Argon2id username verifier |
+| `username_lookup_hash` | text | Unique HMAC-SHA-256 lookup index; never plaintext |
+| `username_encrypted` | text | AES-256-GCM encrypted display username |
+| `password_hash` | text | Argon2id password verifier |
+| `is_active` | boolean | Whether login is allowed |
+| `session_version` | integer | Incremented when account is disabled/reactivated or password is reset |
+| `created_by` | text | Superadmin subject that created the account |
+| `created_at`, `updated_at` | timestamptz | Creation and last security change |
+
+The username lookup and encryption keys are derived for separate purposes from
+the server-only `ADMIN_ACCOUNTS_SECRET`, a base64url-encoded 32-byte value.
+Losing or rotating this key without re-encrypting the rows prevents account
+lookup and display. RLS is enabled with no browser policies; `anon` and
+`authenticated` receive no table privileges. The server `service_role` receives
+only `SELECT`, `INSERT`, and `UPDATE`; accounts are deactivated rather than
+deleted. A trigger increments `session_version` on password or active-state
+changes, and the server checks the version on each admin API request.
+
 ## Database functions
 
 - `begin_admin_login_attempt(...)` and `finish_admin_login_attempt(...)`
@@ -86,10 +112,11 @@ After applying migrations, verify in Supabase:
    `allowed_mime_types`.
 2. No `storage.objects` policy allows `anon` to read objects from
    `media-pdfs`.
-3. RLS is enabled on all three `public` tables.
+3. RLS is enabled on all four `public` tables, including `admin_accounts`.
 4. Anonymous select can see published metadata but cannot select storage fields
    or see draft rows; anonymous insert/update/delete are denied.
-5. Anonymous access to upload intents and login-attempt rows and RPCs is denied.
+5. Anonymous access to upload intents, login-attempt rows, admin accounts, and
+   RPCs is denied.
 
 The application caps `MAX_PDF_SIZE_MB` at 100 to match the bucket migration.
 The Supabase project-level maximum upload size must also allow at least 100 MiB.

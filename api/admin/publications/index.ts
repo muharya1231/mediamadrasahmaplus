@@ -6,7 +6,7 @@ import { getAdminClient } from '../../_lib/supabase-admin';
 import { parseListQuery } from '../../_lib/validation';
 
 const handler: VercelApiHandler = apiHandler('GET', async (req, res) => {
-  requireAdmin(req);
+  await requireAdmin(req);
   const query = parseListQuery(req.query);
   const client = getAdminClient();
   const offset = (query.page - 1) * query.pageSize;

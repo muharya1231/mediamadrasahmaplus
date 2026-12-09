@@ -1,27 +1,60 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { getAdminClient } from '../supabase-admin';
 import { readEnv } from '../env';
+import type { AppEnv } from '../env';
+import { isAdminAccountActive } from '../services/admin-account-service';
 import { ApiError } from '../errors';
 
 export const SESSION_COOKIE_NAME = 'mm_admin_session';
 export const SESSION_TTL_SECONDS = 8 * 60 * 60;
 
+export type AdminRole = 'super_admin' | 'admin';
+
+export interface AdminIdentity {
+  sub: string;
+  role: AdminRole;
+  sessionVersion: number;
+}
+
 export interface AdminSession {
-  sub: 'root-admin';
+  sub: string;
+  role: AdminRole;
+  sessionVersion: number;
   iat: number;
   exp: number;
   nonce: string;
 }
 
+export type SuperAdminSession = AdminSession & { role: 'super_admin' };
+
+const ROOT_ADMIN_IDENTITY: AdminIdentity = {
+  sub: 'root-admin',
+  role: 'super_admin',
+  sessionVersion: 0,
+};
+
 function sign(payload: string, secret: string): Buffer {
   return createHmac('sha256', secret).update(payload).digest();
 }
 
-export function createSessionToken(secret: string, nowSeconds = Math.floor(Date.now() / 1000)): string {
+export function createSessionToken(secret: string, nowSeconds?: number): string;
+export function createSessionToken(
+  secret: string,
+  identity: AdminIdentity,
+  nowSeconds?: number,
+): string;
+export function createSessionToken(
+  secret: string,
+  identityOrNow: AdminIdentity | number = ROOT_ADMIN_IDENTITY,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): string {
+  const identity = typeof identityOrNow === 'number' ? ROOT_ADMIN_IDENTITY : identityOrNow;
+  const issuedAt = typeof identityOrNow === 'number' ? identityOrNow : nowSeconds;
   const session: AdminSession = {
-    sub: 'root-admin',
-    iat: nowSeconds,
-    exp: nowSeconds + SESSION_TTL_SECONDS,
+    ...identity,
+    iat: issuedAt,
+    exp: issuedAt + SESSION_TTL_SECONDS,
     nonce: randomUUID(),
   };
   const encodedPayload = Buffer.from(JSON.stringify(session)).toString('base64url');
@@ -50,7 +83,18 @@ export function verifySessionToken(
     if (!payload || typeof payload !== 'object') return null;
     const session = payload as Partial<AdminSession>;
     if (
-      session.sub !== 'root-admin' ||
+      typeof session.sub !== 'string' ||
+      !(
+        (session.role === 'super_admin' &&
+          session.sub === 'root-admin' &&
+          session.sessionVersion === 0) ||
+        (session.role === 'admin' &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+            session.sub,
+          ) &&
+          Number.isInteger(session.sessionVersion) &&
+          (session.sessionVersion as number) > 0)
+      ) ||
       !Number.isInteger(session.iat) ||
       !Number.isInteger(session.exp) ||
       typeof session.nonce !== 'string' ||
@@ -95,10 +139,44 @@ export function clearSessionCookie(res: VercelResponse, isProduction: boolean): 
   );
 }
 
-export function requireAdmin(req: VercelRequest): AdminSession {
+export async function requireAdmin(
+  req: VercelRequest,
+  env: AppEnv = readEnv(),
+): Promise<AdminSession> {
   const token = readCookie(req);
   if (!token) throw new ApiError(401, 'unauthenticated', 'Authentication required.');
-  const session = verifySessionToken(token, readEnv().sessionSecret);
+  const session = verifySessionToken(token, env.sessionSecret);
   if (!session) throw new ApiError(401, 'unauthenticated', 'Authentication required.');
+  if (session.role === 'admin') {
+    const { data, error } = await getAdminClient()
+      .from('admin_accounts')
+      .select('is_active, session_version')
+      .eq('id', session.sub)
+      .maybeSingle();
+    if (error) {
+      throw new ApiError(
+        503,
+        'admin_auth_unavailable',
+        'Admin authentication is temporarily unavailable.',
+      );
+    }
+    if (!isAdminAccountActive(data, session.sessionVersion)) {
+      throw new ApiError(401, 'unauthenticated', 'Authentication required.');
+    }
+  }
   return session;
+}
+
+export function assertSuperAdmin(session: AdminSession): SuperAdminSession {
+  if (session.role !== 'super_admin') {
+    throw new ApiError(403, 'forbidden', 'Super administrator access required.');
+  }
+  return { ...session, role: 'super_admin' };
+}
+
+export async function requireSuperAdmin(
+  req: VercelRequest,
+  env: AppEnv = readEnv(),
+): Promise<SuperAdminSession> {
+  return assertSuperAdmin(await requireAdmin(req, env));
 }

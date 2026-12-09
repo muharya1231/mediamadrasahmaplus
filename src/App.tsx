@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, useLocation, Navigate, Outlet } from 'react-router-dom';
 import { animate } from 'animejs';
 import { PublicationProvider } from './context/PublicationContext';
@@ -21,6 +21,7 @@ import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { AdminPublicationsPage } from './pages/admin/AdminPublicationsPage';
 import { AdminUploadPage } from './pages/admin/AdminUploadPage';
 import { AdminEditPage } from './pages/admin/AdminEditPage';
+import { AdminAccountsPage } from './pages/admin/AdminAccountsPage';
 import { usePublications } from './context/PublicationContext';
 
 // Scroll to top helper
@@ -57,7 +58,20 @@ function AdminProtectedRoute() {
     isAdminAuthLoading,
     adminAuthError,
     refreshAdminSession,
+    logoutAdmin,
   } = usePublications();
+  const [logoutError, setLogoutError] = useState<string | null>(null);
+
+  const handleLogout = async () => {
+    setLogoutError(null);
+    try {
+      await logoutAdmin();
+    } catch (error) {
+      setLogoutError(
+        error instanceof Error ? error.message : 'Tidak dapat keluar dari sesi admin.',
+      );
+    }
+  };
 
   if (isAdminAuthLoading) {
     return (
@@ -78,11 +92,19 @@ function AdminProtectedRoute() {
         >
           Coba lagi
         </button>
+        {logoutError && <p role="alert">{logoutError}</p>}
       </div>
     );
   }
 
   return isAdminAuthenticated ? <Outlet /> : <Navigate to="/admin" replace />;
+}
+
+function SuperAdminProtectedRoute() {
+  const { adminRole } = usePublications();
+  return adminRole === 'super_admin'
+    ? <Outlet />
+    : <Navigate to="/admin/dashboard" replace />;
 }
 
 function AppRoutes() {
@@ -122,6 +144,9 @@ function AppRoutes() {
           <Route path="/admin/publications" element={<AdminPublicationsPage />} />
           <Route path="/admin/publications/new" element={<AdminUploadPage />} />
           <Route path="/admin/publications/:id/edit" element={<AdminEditPage />} />
+          <Route element={<SuperAdminProtectedRoute />}>
+            <Route path="/admin/accounts" element={<AdminAccountsPage />} />
+          </Route>
         </Route>
 
         {/* 404 Route */}

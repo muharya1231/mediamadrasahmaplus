@@ -51,6 +51,19 @@ export type UploadIntentRecord = {
   completed_at: string | null;
 };
 
+export type AdminAccountRecord = {
+  id: string;
+  username_hash: string;
+  username_lookup_hash: string;
+  username_encrypted: string;
+  password_hash: string;
+  is_active: boolean;
+  session_version: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
 type Table<Row, Insert, Update> = {
   Row: Row;
   Insert: Insert;
@@ -98,6 +111,12 @@ export interface Database {
           succeeded: boolean;
           completed_at: string | null;
         }>
+      >;
+      admin_accounts: Table<
+        AdminAccountRecord,
+        Omit<AdminAccountRecord, 'id' | 'created_at' | 'updated_at'> &
+          Partial<Pick<AdminAccountRecord, 'id' | 'created_at' | 'updated_at'>>,
+        Partial<AdminAccountRecord>
       >;
     };
     Views: Record<string, never>;

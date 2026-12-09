@@ -1,16 +1,26 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import argon2 from 'argon2';
 import test from 'node:test';
 import type { VercelRequest } from '@vercel/node';
+import { verifyAdminCredentials } from '../../api/_lib/auth/credentials';
+import {
+  createAdminAccountCrypto,
+  normalizeAdminUsername,
+} from '../../api/_lib/auth/admin-account-crypto';
 import { assertSameOrigin } from '../../api/_lib/auth/origin-check';
-import { readEnv } from '../../api/_lib/env';
+import { readBaseEnv, readEnv } from '../../api/_lib/env';
 import {
   createSessionToken,
+  assertSuperAdmin,
+  requireAdmin,
+  SESSION_COOKIE_NAME,
   SESSION_TTL_SECONDS,
   verifySessionToken,
 } from '../../api/_lib/auth/session';
 import { ApiError } from '../../api/_lib/errors';
 import { deleteAdminPublicationRecord } from '../../api/_lib/services/publication-service';
+import { isAdminAccountActive } from '../../api/_lib/services/admin-account-service';
 import {
   isStorageObjectNotFound,
   removeStoredObject,
@@ -19,15 +29,19 @@ import { apiRequest, ApiClientError } from '../../src/lib/api';
 import { createApp } from '../../standalone/app';
 import {
   listQuerySchema,
+  createAdminAccountBodySchema,
   loginBodySchema,
   parseBody,
+  parseAdminAccountsQuery,
   parseListQuery,
   toSlug,
   updatePublicationBodySchema,
+  updateAdminAccountBodySchema,
   uploadIntentBodySchema,
 } from '../../api/_lib/validation';
 
 const sessionSecret = randomBytes(32).toString('base64url');
+const validArgon2idHash = '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$dmFsdWU=';
 
 test('session tokens accept a valid signature and reject tampering and expiry', () => {
   const now = 1_800_000_000;
@@ -44,6 +58,73 @@ test('session tokens accept a valid signature and reject tampering and expiry', 
     null,
   );
   assert.equal(verifySessionToken(token, randomBytes(32).toString('base64url'), now), null);
+  assert.equal(verifySessionToken(token, sessionSecret, now)?.role, 'super_admin');
+  const invalidRoleToken = createSessionToken(
+    sessionSecret,
+    {
+      sub: 'c8f73e9c-391c-4a2d-9e2b-2f76c8f6407a',
+      role: 'super_admin',
+      sessionVersion: 0,
+    },
+    now,
+  );
+  assert.equal(verifySessionToken(invalidRoleToken, sessionSecret, now), null);
+});
+
+test('session roles distinguish super admins from database-backed admins', () => {
+  const now = 1_800_000_000;
+  const regularToken = createSessionToken(
+    sessionSecret,
+    {
+      sub: 'c8f73e9c-391c-4a2d-9e2b-2f76c8f6407a',
+      role: 'admin',
+      sessionVersion: 3,
+    },
+    now,
+  );
+  const regularAdmin = verifySessionToken(regularToken, sessionSecret, now + 1);
+  assert.equal(regularAdmin?.role, 'admin');
+  assert.equal(regularAdmin?.sessionVersion, 3);
+  assert.throws(
+    () => assertSuperAdmin(regularAdmin!),
+    (error: unknown) => error instanceof ApiError && error.statusCode === 403,
+  );
+  assert.equal(
+    isAdminAccountActive({ is_active: true, session_version: 3 }, 3),
+    true,
+  );
+  assert.equal(
+    isAdminAccountActive({ is_active: false, session_version: 3 }, 3),
+    false,
+  );
+  assert.equal(
+    isAdminAccountActive({ is_active: true, session_version: 4 }, 3),
+    false,
+  );
+});
+
+test('admin account usernames are normalized, HMAC-indexed, and encrypted at rest', () => {
+  const secret = randomBytes(32).toString('base64url');
+  const crypto = createAdminAccountCrypto(secret);
+  const username = ' RedaksiBaru ';
+  const encrypted = crypto.encryptUsername(username.trim());
+
+  assert.equal(normalizeAdminUsername(username), 'redaksibaru');
+  assert.equal(
+    crypto.lookupHash(username),
+    crypto.lookupHash('redaksibaru'),
+  );
+  assert.equal(crypto.decryptUsername(encrypted), username.trim());
+  assert.equal(encrypted.includes(username.trim()), false);
+  assert.notEqual(crypto.encryptUsername(username.trim()), encrypted);
+  assert.throws(
+    () => createAdminAccountCrypto(randomBytes(32).toString('base64url')).decryptUsername(encrypted),
+    (error: unknown) => error instanceof ApiError && error.code === 'admin_accounts_unavailable',
+  );
+  assert.throws(
+    () => createAdminAccountCrypto(null),
+    (error: unknown) => error instanceof ApiError && error.code === 'server_configuration_error',
+  );
 });
 
 test('same-origin validation rejects absent, opaque, and foreign origins', () => {
@@ -69,8 +150,8 @@ test('Vercel preview uses its deployment origin for same-origin session checks',
     APP_ORIGIN: 'https://stale-preview-origin.vercel.app',
     SUPABASE_URL: 'https://project.supabase.co',
     SUPABASE_SECRET_KEY: 'server-secret',
-    ADMIN_USERNAME: 'admin',
-    ADMIN_PASSWORD_HASH: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$dmFsdWU=',
+    ADMIN_USERNAME_HASH: validArgon2idHash,
+    ADMIN_PASSWORD_HASH: validArgon2idHash,
     SESSION_SECRET: randomBytes(48).toString('base64url'),
   });
 
@@ -82,8 +163,8 @@ test('non-local deployments require HTTPS and secure cookies without relying on 
   const baseEnv = {
     SUPABASE_URL: 'https://project.supabase.co',
     SUPABASE_SECRET_KEY: 'server-secret',
-    ADMIN_USERNAME: 'admin',
-    ADMIN_PASSWORD_HASH: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$dmFsdWU=',
+    ADMIN_USERNAME_HASH: validArgon2idHash,
+    ADMIN_PASSWORD_HASH: validArgon2idHash,
     SESSION_SECRET: randomBytes(48).toString('base64url'),
   };
 
@@ -112,8 +193,8 @@ test('environment validation rejects an unconfigured Supabase server key', () =>
       readEnv({
         SUPABASE_URL: 'https://project.supabase.co',
         SUPABASE_SECRET_KEY: 'REPLACE_WITH_SERVER_ONLY_SUPABASE_SECRET_KEY',
-        ADMIN_USERNAME: 'admin',
-        ADMIN_PASSWORD_HASH: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$dmFsdWU=',
+        ADMIN_USERNAME_HASH: validArgon2idHash,
+        ADMIN_PASSWORD_HASH: validArgon2idHash,
         SESSION_SECRET: randomBytes(48).toString('base64url'),
         APP_ORIGIN: 'http://localhost:3000',
       }),
@@ -124,12 +205,193 @@ test('environment validation rejects an unconfigured Supabase server key', () =>
   );
 });
 
+test('public Supabase configuration does not require admin credentials', () => {
+  const env = readBaseEnv({
+    SUPABASE_URL: 'https://project.supabase.co',
+    SUPABASE_SECRET_KEY: 'server-secret',
+    APP_ORIGIN: 'http://localhost:3000',
+    ADMIN_USERNAME: 'legacy-username',
+  });
+
+  assert.equal(env.supabaseUrl, 'https://project.supabase.co');
+  assert.throws(
+    () =>
+      readEnv({
+        SUPABASE_URL: 'https://project.supabase.co',
+        SUPABASE_SECRET_KEY: 'server-secret',
+        APP_ORIGIN: 'http://localhost:3000',
+        ADMIN_USERNAME: 'legacy-username',
+      }),
+    (error: unknown) =>
+      error instanceof ApiError &&
+      error.statusCode === 503 &&
+      error.code === 'server_configuration_error',
+  );
+});
+
+test('admin credentials require Argon2id username and password hashes', () => {
+  const baseEnv = {
+    SUPABASE_URL: 'https://project.supabase.co',
+    SUPABASE_SECRET_KEY: 'server-secret',
+    APP_ORIGIN: 'http://localhost:3000',
+    ADMIN_USERNAME_HASH: validArgon2idHash,
+    ADMIN_PASSWORD_HASH: validArgon2idHash,
+    SESSION_SECRET: randomBytes(48).toString('base64url'),
+  };
+  const env = readEnv({
+    ...baseEnv,
+    ADMIN_USERNAME: 'legacy-plaintext-username',
+    FIREBASE_LOCAL_AUTH: 'true',
+    FIREBASE_PROJECT_ID: 'mediamadrasah-14ab5',
+  });
+  assert.equal(env.adminUsernameHash, validArgon2idHash);
+  assert.equal(env.adminPasswordHash, validArgon2idHash);
+  assert.equal('authMode' in env, false);
+
+  for (const overrides of [
+    { ADMIN_USERNAME_HASH: undefined },
+    { ADMIN_USERNAME_HASH: 'plaintext-username' },
+    { ADMIN_PASSWORD_HASH: '$argon2id$v=19$m=1024,t=1,p=1$c2FsdA$dmFsdWU=' },
+  ]) {
+    assert.throws(
+      () => readEnv({ ...baseEnv, ...overrides }),
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.statusCode === 503 &&
+        error.code === 'server_configuration_error',
+    );
+  }
+});
+
+test('admin account crypto secret must be 32 bytes of canonical base64url', () => {
+  const baseEnv = {
+    SUPABASE_URL: 'https://project.supabase.co',
+    SUPABASE_SECRET_KEY: 'server-secret',
+    APP_ORIGIN: 'http://localhost:3000',
+    ADMIN_USERNAME_HASH: validArgon2idHash,
+    ADMIN_PASSWORD_HASH: validArgon2idHash,
+    SESSION_SECRET: randomBytes(48).toString('base64url'),
+  };
+  const secret = randomBytes(32).toString('base64url');
+  assert.equal(
+    readEnv({ ...baseEnv, ADMIN_ACCOUNTS_SECRET: secret }).adminAccountsSecret,
+    secret,
+  );
+  assert.throws(
+    () => readEnv({ ...baseEnv, ADMIN_ACCOUNTS_SECRET: 'not-a-key' }),
+    (error: unknown) =>
+      error instanceof ApiError &&
+      error.statusCode === 503 &&
+      error.code === 'server_configuration_error',
+  );
+});
+
+test('admin username and password are both verified with Argon2id', async () => {
+  const usernameHash = await argon2.hash('root-editor', {
+    type: argon2.argon2id,
+    memoryCost: 19_456,
+    timeCost: 2,
+    parallelism: 1,
+  });
+  const passwordHash = await argon2.hash('correct horse battery staple', {
+    type: argon2.argon2id,
+    memoryCost: 19_456,
+    timeCost: 2,
+    parallelism: 1,
+  });
+
+  assert.equal(
+    await verifyAdminCredentials(
+      ' root-editor ',
+      'correct horse battery staple',
+      usernameHash,
+      passwordHash,
+    ),
+    true,
+  );
+  assert.equal(
+    await verifyAdminCredentials(
+      'wrong-editor',
+      'correct horse battery staple',
+      usernameHash,
+      passwordHash,
+    ),
+    false,
+  );
+  assert.equal(
+    await verifyAdminCredentials(
+      'root-editor',
+      'wrong-password',
+      usernameHash,
+      passwordHash,
+    ),
+    false,
+  );
+});
+
+test('admin account inputs enforce password strength and safe pagination', () => {
+  assert.equal(
+    createAdminAccountBodySchema.safeParse({
+      username: 'editor',
+      password: 'a sufficiently long password',
+    }).success,
+    true,
+  );
+  assert.equal(
+    createAdminAccountBodySchema.safeParse({
+      username: 'editor',
+      password: 'short',
+    }).success,
+    false,
+  );
+  assert.equal(
+    createAdminAccountBodySchema.safeParse({
+      username: 'editor\nadmin',
+      password: 'a sufficiently long password',
+    }).success,
+    false,
+  );
+  assert.equal(
+    parseAdminAccountsQuery({ page: '2', pageSize: '25' }).page,
+    2,
+  );
+  assert.throws(() => parseAdminAccountsQuery({ page: ['1', '2'] }));
+  assert.equal(updateAdminAccountBodySchema.safeParse({}).success, false);
+  assert.equal(
+    updateAdminAccountBodySchema.safeParse({ isActive: false }).success,
+    true,
+  );
+});
+
+test('admin APIs accept only signed HttpOnly-session credentials, not bearer tokens', async () => {
+  const env = readEnv({
+    SUPABASE_URL: 'https://project.supabase.co',
+    SUPABASE_SECRET_KEY: 'server-secret',
+    ADMIN_USERNAME_HASH: validArgon2idHash,
+    ADMIN_PASSWORD_HASH: validArgon2idHash,
+    SESSION_SECRET: sessionSecret,
+    APP_ORIGIN: 'http://localhost:3000',
+  });
+  const token = createSessionToken(sessionSecret);
+  const admin = await requireAdmin({
+    headers: { cookie: `${SESSION_COOKIE_NAME}=${token}` },
+  } as VercelRequest, env);
+  assert.equal(admin.sub, 'root-admin');
+
+  await assert.rejects(
+    requireAdmin({
+      headers: { authorization: 'Bearer firebase-id-token' },
+    } as VercelRequest, env),
+    (error: unknown) => error instanceof ApiError && error.statusCode === 401,
+  );
+});
+
 test('PDF upload limit defaults to 100 MiB and cannot exceed the bucket limit', () => {
   const baseEnv = {
     SUPABASE_URL: 'https://project.supabase.co',
     SUPABASE_SECRET_KEY: 'server-secret',
-    ADMIN_USERNAME: 'admin',
-    ADMIN_PASSWORD_HASH: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$dmFsdWU=',
+    ADMIN_USERNAME_HASH: validArgon2idHash,
+    ADMIN_PASSWORD_HASH: validArgon2idHash,
     SESSION_SECRET: randomBytes(48).toString('base64url'),
     APP_ORIGIN: 'http://localhost:3000',
   };
@@ -424,6 +686,17 @@ test('standalone API exposes health and structured method errors', async (t) => 
   const methodResponse = await fetch(`${baseUrl}/api/admin/auth/login`);
   assert.equal(methodResponse.status, 405);
   assert.equal((await methodResponse.json()).error.code, 'method_not_allowed');
+
+  const accountsResponse = await fetch(`${baseUrl}/api/admin/accounts`);
+  assert.notEqual(accountsResponse.status, 404);
+  assert.notEqual((await accountsResponse.json()).error.code, 'not_found');
+
+  const accountUpdateResponse = await fetch(
+    `${baseUrl}/api/admin/accounts/c8f73e9c-391c-4a2d-9e2b-2f76c8f6407a`,
+    { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+  );
+  assert.notEqual(accountUpdateResponse.status, 404);
+  assert.notEqual((await accountUpdateResponse.json()).error.code, 'not_found');
 
   const editorialFlowResponse = await fetch(`${baseUrl}/api/publications/editorial-flow`);
   assert.equal(editorialFlowResponse.status, 404);

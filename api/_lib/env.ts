@@ -11,21 +11,15 @@ const integerEnv = (fallback: number, minimum: number, maximum: number) =>
 const envSchema = z.object({
   SUPABASE_URL: z.string().url(),
   SUPABASE_SECRET_KEY: z.string().min(1),
-  ADMIN_USERNAME: z.string().trim().min(1).max(128),
-  ADMIN_PASSWORD_HASH: z.string().min(1),
-  SESSION_SECRET: z.string().min(32),
   APP_ORIGIN: z.string().url(),
   SUPABASE_STORAGE_BUCKET: z.string().trim().min(1).default('media-pdfs'),
   MAX_PDF_SIZE_MB: integerEnv(100, 1, 100),
   SIGNED_PDF_URL_TTL_SECONDS: integerEnv(3600, 60, 3600),
 });
 
-export interface AppEnv {
+export interface AppEnvBase {
   supabaseUrl: string;
   supabaseSecretKey: string;
-  adminUsername: string;
-  adminPasswordHash: string;
-  sessionSecret: string;
   appOrigin: string;
   storageBucket: string;
   maxPdfSizeBytes: number;
@@ -33,7 +27,14 @@ export interface AppEnv {
   isProduction: boolean;
 }
 
-export function readEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
+export type AppEnv = AppEnvBase & {
+  adminUsernameHash: string;
+  adminPasswordHash: string;
+  sessionSecret: string;
+  adminAccountsSecret: string | null;
+};
+
+export function readBaseEnv(source: NodeJS.ProcessEnv = process.env): AppEnvBase {
   const vercelOrigin =
     source.VERCEL_ENV === 'preview'
       ? source.VERCEL_URL
@@ -48,9 +49,6 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   const parsed = envSchema.safeParse({
     SUPABASE_URL: source.SUPABASE_URL,
     SUPABASE_SECRET_KEY: source.SUPABASE_SECRET_KEY ?? source.SUPABASE_SERVICE_ROLE_KEY,
-    ADMIN_USERNAME: source.ADMIN_USERNAME,
-    ADMIN_PASSWORD_HASH: source.ADMIN_PASSWORD_HASH,
-    SESSION_SECRET: source.SESSION_SECRET,
     APP_ORIGIN: configuredOrigin,
     SUPABASE_STORAGE_BUCKET: source.SUPABASE_STORAGE_BUCKET,
     MAX_PDF_SIZE_MB: source.MAX_PDF_SIZE_MB,
@@ -80,33 +78,68 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     throw new ApiError(503, 'server_configuration_error', 'The server is not configured.');
   }
 
-  const sessionSecret = Buffer.from(parsed.data.SESSION_SECRET, 'utf8');
-  if (sessionSecret.byteLength < 32) {
-    throw new ApiError(503, 'server_configuration_error', 'The server is not configured.');
-  }
-
-  const hashMatch = /^\$argon2id\$v=19\$m=(\d+),t=(\d+),p=(\d+)\$[A-Za-z0-9+/]+={0,2}\$[A-Za-z0-9+/]+={0,2}$/.exec(
-    parsed.data.ADMIN_PASSWORD_HASH,
-  );
-  if (
-    !hashMatch ||
-    Number(hashMatch[1]) < 19_456 ||
-    Number(hashMatch[2]) < 2 ||
-    Number(hashMatch[3]) < 1
-  ) {
-    throw new ApiError(503, 'server_configuration_error', 'The server is not configured.');
-  }
-
-  return {
+  const base: AppEnvBase = {
     supabaseUrl: supabaseUrl.origin,
     supabaseSecretKey: parsed.data.SUPABASE_SECRET_KEY,
-    adminUsername: parsed.data.ADMIN_USERNAME,
-    adminPasswordHash: parsed.data.ADMIN_PASSWORD_HASH,
-    sessionSecret: parsed.data.SESSION_SECRET,
     appOrigin: appOrigin.origin,
     storageBucket: parsed.data.SUPABASE_STORAGE_BUCKET,
     maxPdfSizeBytes: parsed.data.MAX_PDF_SIZE_MB * 1024 * 1024,
     signedPdfUrlTtlSeconds: parsed.data.SIGNED_PDF_URL_TTL_SECONDS,
     isProduction,
+  };
+
+  return base;
+}
+
+export function readEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
+  const base = readBaseEnv(source);
+  const adminUsernameHash = source.ADMIN_USERNAME_HASH;
+  const adminPasswordHash = source.ADMIN_PASSWORD_HASH;
+  const sessionSecret = source.SESSION_SECRET;
+
+  if (
+    !adminUsernameHash ||
+    !adminPasswordHash ||
+    !sessionSecret
+  ) {
+    throw new ApiError(503, 'server_configuration_error', 'The server is not configured.');
+  }
+  if (Buffer.byteLength(sessionSecret, 'utf8') < 32) {
+    throw new ApiError(503, 'server_configuration_error', 'The server is not configured.');
+  }
+
+  const hashes = [adminUsernameHash, adminPasswordHash];
+  const validHashes = hashes.every((hash) => {
+    const match =
+      /^\$argon2id\$v=19\$m=(\d+),t=(\d+),p=(\d+)\$[A-Za-z0-9+/]+={0,2}\$[A-Za-z0-9+/]+={0,2}$/.exec(
+        hash,
+      );
+    return (
+      match !== null &&
+      Number(match[1]) >= 19_456 &&
+      Number(match[2]) >= 2 &&
+      Number(match[3]) >= 1
+    );
+  });
+  if (!validHashes) {
+    throw new ApiError(503, 'server_configuration_error', 'The server is not configured.');
+  }
+
+  const adminAccountsSecret = source.ADMIN_ACCOUNTS_SECRET;
+  if (
+    adminAccountsSecret !== undefined &&
+    (!/^[A-Za-z0-9_-]{43}$/.test(adminAccountsSecret) ||
+      Buffer.from(adminAccountsSecret, 'base64url').byteLength !== 32 ||
+      Buffer.from(adminAccountsSecret, 'base64url').toString('base64url') !== adminAccountsSecret)
+  ) {
+    throw new ApiError(503, 'server_configuration_error', 'The server is not configured.');
+  }
+
+  return {
+    ...base,
+    adminUsernameHash,
+    adminPasswordHash,
+    sessionSecret,
+    adminAccountsSecret: adminAccountsSecret ?? null,
   };
 }

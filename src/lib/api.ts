@@ -24,23 +24,19 @@ export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
   let response: Response;
   try {
-    const headers = new Headers(options.headers);
-    if (options.body && !headers.has('Content-Type')) {
-      headers.set('Content-Type', 'application/json');
-    }
     response = await fetch(path, {
       ...options,
       credentials: 'include',
       headers,
     });
   } catch {
-    throw new ApiClientError(
-      'Tidak dapat terhubung ke server. Pastikan server backend berjalan.',
-      0,
-      'network_error',
-    );
+    throw new ApiClientError('Tidak dapat terhubung ke server. Pastikan server backend berjalan.', 0, 'network_error');
   }
 
   let body: unknown;

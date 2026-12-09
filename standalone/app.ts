@@ -5,6 +5,8 @@ import type { VercelApiHandler, VercelRequest, VercelResponse } from '@vercel/no
 import login from '../api/admin/auth/login';
 import logout from '../api/admin/auth/logout';
 import me from '../api/admin/auth/me';
+import adminAccounts from '../api/admin/accounts';
+import adminAccount from '../api/admin/accounts/[id]';
 import adminPublications from '../api/admin/publications';
 import adminPublication from '../api/admin/publications/[id]';
 import adminUploads from '../api/admin/uploads';
@@ -36,6 +38,8 @@ export function createApp() {
   app.all('/api/admin/auth/login', useHandler(login));
   app.all('/api/admin/auth/logout', useHandler(logout));
   app.all('/api/admin/auth/me', useHandler(me));
+  app.all('/api/admin/accounts', useHandler(adminAccounts));
+  app.all('/api/admin/accounts/:id', useHandler(adminAccount));
   app.all('/api/admin/publications', useHandler(adminPublications));
   app.all('/api/admin/publications/:id', useHandler(adminPublication));
   app.all('/api/admin/uploads', useHandler(adminUploads));

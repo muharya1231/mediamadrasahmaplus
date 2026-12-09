@@ -5,7 +5,8 @@ import {
   FileText, 
   UploadCloud, 
   LogOut, 
-  ArrowLeft
+  ArrowLeft,
+  ShieldCheck,
 } from 'lucide-react';
 import { usePublications } from '../context/PublicationContext';
 
@@ -17,7 +18,13 @@ interface AdminLayoutProps {
 export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { logoutAdmin, adminUsername, publications, publicationsError } = usePublications();
+  const {
+    logoutAdmin,
+    adminUsername,
+    adminRole,
+    publications,
+    publicationsError,
+  } = usePublications();
   const [logoutError, setLogoutError] = useState<string | null>(null);
 
   const handleLogout = async () => {
@@ -37,6 +44,9 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title }) => 
     { label: 'Kelola Publikasi', href: '/admin/publications', icon: FileText },
     { label: 'Tambah Publikasi', href: '/admin/publications/new', icon: UploadCloud },
   ];
+  if (adminRole === 'super_admin') {
+    navItems.push({ label: 'Kelola Akun Admin', href: '/admin/accounts', icon: ShieldCheck });
+  }
 
   const totalCount = publications.length;
   const publishedCount = publications.filter(p => p.status === 'published').length;
@@ -107,13 +117,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title }) => 
           </div>
         </div>
 
-        {/* Sidebar Footer: Root Admin & Logout */}
+        {/* Sidebar account identity and logout */}
         <div className="p-4 border-t border-[#242429] space-y-3">
           <div className="flex items-center justify-between text-xs text-stone-300">
             <div className="flex items-center gap-2">
               <div className="w-2 h-2 rounded-full bg-[#DF2531]" />
               <span className="font-medium truncate max-w-[120px]">
-                {adminUsername || 'Root Admin'}
+                {adminUsername || (adminRole === 'super_admin' ? 'Super Admin' : 'Admin')}
               </span>
             </div>
             <span className="text-[10px] text-stone-400 uppercase font-mono">Aman</span>
@@ -154,7 +164,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title }) => 
 
           <div className="flex items-center gap-3 text-xs">
             <span className="px-2 py-1 bg-[#F6F6F8] dark:bg-[#161618] text-[#555555] dark:text-[#A0A0A5] rounded-xs border border-[#E5E5EB] dark:border-[#242429] font-mono">
-              Role: root_admin
+              Role: {adminRole === 'super_admin' ? 'Super Admin' : 'Admin'}
             </span>
           </div>
         </header>

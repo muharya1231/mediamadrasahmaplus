@@ -11,16 +11,18 @@ export interface LoginAttempt {
   retryAfterSeconds: number;
 }
 
-export function hashLoginIdentifier(secret: string): string {
-  return createHmac('sha256', secret).update('media-madrasah:root-admin-login').digest('hex');
+export function hashLoginIdentifier(secret: string, username: string): string {
+  return createHmac('sha256', secret)
+    .update(`media-madrasah:admin-login:${username}`)
+    .digest('hex');
 }
 
 export async function beginLoginAttempt(
   client: SupabaseClient,
-  identifierHash: string,
+  identifierHashes: string[],
 ): Promise<LoginAttempt> {
   const { data, error } = await client.rpc('begin_admin_login_attempt', {
-    p_identifier_hashes: [identifierHash],
+    p_identifier_hashes: identifierHashes,
   });
   if (error || !Array.isArray(data) || data.length !== 1) {
     throw new ApiError(503, 'rate_limit_unavailable', 'Login is temporarily unavailable.');

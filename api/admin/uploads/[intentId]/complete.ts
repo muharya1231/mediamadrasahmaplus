@@ -14,7 +14,7 @@ const intentIdSchema = z.string().uuid();
 const handler: VercelApiHandler = apiHandler('POST', async (req, res) => {
   const env = readEnv();
   assertSameOrigin(req, env.appOrigin);
-  requireAdmin(req);
+  await requireAdmin(req);
   assertEmptyBody(req);
   const intentId = parseQueryValue(intentIdSchema, req.query.intentId, 'upload intent id');
   const publication = await completeUploadIntent(getAdminClient(), intentId);

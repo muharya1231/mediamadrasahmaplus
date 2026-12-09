@@ -23,6 +23,7 @@ interface PublicationContextType {
   isAdminAuthLoading: boolean;
   adminAuthError: string | null;
   adminUsername: string | null;
+  adminRole: 'super_admin' | 'admin' | null;
   refreshAdminSession: () => void;
   loginAdmin: (user: string, pass: string) => Promise<void>;
   logoutAdmin: () => Promise<void>;
@@ -38,6 +39,7 @@ export const PublicationProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [isAdminAuthLoading, setIsAdminAuthLoading] = useState(true);
   const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
   const [adminUsername, setAdminUsername] = useState<string | null>(null);
+  const [adminRole, setAdminRole] = useState<'super_admin' | 'admin' | null>(null);
   const [authCheckVersion, setAuthCheckVersion] = useState(0);
 
   const fetchPublications = async (): Promise<Publication[]> => {
@@ -88,17 +90,21 @@ export const PublicationProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setIsPublicationsLoading(true);
     void (async () => {
       try {
-        const { admin } = await apiRequest<{ admin: { username: string } }>('/api/admin/auth/me');
+        const { admin } = await apiRequest<{
+          admin: { username: string; role: 'super_admin' | 'admin' };
+        }>('/api/admin/auth/me');
         const items = await fetchAdminPublications();
         if (!active) return;
         setPublications(items);
         setIsAdminAuthenticated(true);
         setAdminUsername(admin.username);
+        setAdminRole(admin.role);
         setPublicationsError(null);
       } catch (error: unknown) {
         if (!active) return;
         setIsAdminAuthenticated(false);
         setAdminUsername(null);
+        setAdminRole(null);
 
         if (!(error instanceof ApiClientError && error.status === 401)) {
           setAdminAuthError(
@@ -171,7 +177,9 @@ export const PublicationProvider: React.FC<{ children: React.ReactNode }> = ({ c
   };
 
   const loginAdmin = async (user: string, pass: string): Promise<void> => {
-    const { admin } = await apiRequest<{ admin: { username: string } }>(
+    const { admin } = await apiRequest<{
+      admin: { username: string; role: 'super_admin' | 'admin' };
+    }>(
       '/api/admin/auth/login',
       {
         method: 'POST',
@@ -182,6 +190,7 @@ export const PublicationProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setPublications(items);
     setPublicationsError(null);
     setAdminUsername(admin.username);
+    setAdminRole(admin.role);
     setIsAdminAuthenticated(true);
     setAdminAuthError(null);
   };
@@ -196,6 +205,7 @@ export const PublicationProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
     setIsAdminAuthenticated(false);
     setAdminUsername(null);
+    setAdminRole(null);
     const items = await fetchPublications();
     setPublications(items);
     setPublicationsError(null);
@@ -219,6 +229,7 @@ export const PublicationProvider: React.FC<{ children: React.ReactNode }> = ({ c
         isAdminAuthLoading,
         adminAuthError,
         adminUsername,
+        adminRole,
         refreshAdminSession,
         loginAdmin,
         logoutAdmin,

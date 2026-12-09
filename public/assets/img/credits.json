@@ -1,0 +1,20 @@
+{
+ "note": "Credits for the photographs in this folder: photos.mjs credits prints the footer block for the ones the pages use.",
+ "photos": [
+  {
+   "file": "photo-d185.jpg",
+   "files": [
+    "photo-d185-500.jpg",
+    "photo-d185-960.jpg",
+    "photo-d185.jpg"
+   ],
+   "id": "d185",
+   "alt": "Macro of a pale blue-grey spiral binding arching over a cream notebook, the rest in soft blur",
+   "by": "Dietmar Rabich",
+   "licence": "CC BY-SA 4.0",
+   "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+   "page": "https://commons.wikimedia.org/wiki/File:Spiralbinder%C3%BCcken_--_2022_--_9739.jpg",
+   "source": "Wikimedia Commons"
+  }
+ ]
+}

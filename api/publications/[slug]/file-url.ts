@@ -1,5 +1,5 @@
 import type { VercelApiHandler } from '@vercel/node';
-import { readEnv } from '../../_lib/env';
+import { readBaseEnv } from '../../_lib/env';
 import { ApiError } from '../../_lib/errors';
 import { apiHandler, sendData } from '../../_lib/http';
 import { getAdminClient } from '../../_lib/supabase-admin';
@@ -14,7 +14,7 @@ import { z } from 'zod';
 const slugSchema = z.string().min(1).max(180).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 
 const handler: VercelApiHandler = apiHandler('GET', async (req, res) => {
-  const env = readEnv();
+  const env = readBaseEnv();
   const slug = parseQueryValue(slugSchema, req.query.slug, 'publication slug');
   const publication = await getPublishedPublication(getAdminClient(), slug);
   if (!publication) throw new ApiError(404, 'not_found', 'Publication not found.');
